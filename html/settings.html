@@ -17,7 +17,7 @@
       <input id="download-folder" type="text" placeholder="Download directory" readonly />
       <a id="browse-download-folder" class="button">...</a>
     </div>
-    <div class="checkbox">
+    <div class="checkbox" id="mute-preview-row">
       <input type="checkbox" id="mute-preview" />
       <label for="mute-preview">
         <span class="checkbox-box"></span>
@@ -26,11 +26,13 @@
         </span>
       </label>
     </div>
-    <h5>Overlay toggle</h5>
-    <div class="input-group">
-      <input id="keybindDisplay" type="text" placeholder="Overlay toggle keybind" readonly />
-      <a role="button" class="button" id="recordKeybind">Set Keybind</a>
-    </div
+    <div id="overlay-section">
+      <h5>Overlay toggle</h5>
+      <div class="input-group">
+        <input id="keybindDisplay" type="text" placeholder="Overlay toggle keybind" readonly />
+        <a role="button" class="button" id="recordKeybind">Set Keybind</a>
+      </div>
+    </div>
   </div>
 </body>
 

@@ -18,18 +18,17 @@ import * as path from "path";
 import * as fs from "fs";
 import * as configStorage from "./configStorage.js";
 import os from "os";
-import { processes } from "systeminformation";
-import { runFile, runFileDetached } from "./execUtil.js";
+import { runFileDetached } from "./execUtil.js";
+import { canImportDirectly, importBeatmap } from "./osuPlatform.js";
+import {
+  isMac,
+  isWindows,
+  savedBeatmapHint,
+  supportsOverlay,
+} from "./platform.js";
 import { version } from "./appInfo.js";
 import { muteApp, unmuteApp } from "./volumeUtil.js";
-import { Window, windowManager } from "node-window-manager";
-import { InputState } from "@asdf-overlay/core/input";
-import { defaultDllDir, GpuLuid, length, Overlay } from "@asdf-overlay/core";
-import { OverlayWindow } from "@asdf-overlay/electron";
-import { ElectronOverlaySurface } from "@asdf-overlay/electron/surface";
-import { ElectronOverlayInput } from "@asdf-overlay/electron/input";
 import { fileURLToPath } from "url";
-import { keyNameToHex } from "./keyUtil.js";
 
 const gotTheLock = app.requestSingleInstanceLock();
 
@@ -42,8 +41,6 @@ let overlayKeybind: string = "F6";
 let mainWindow: BrowserWindow | undefined;
 let settingsWindow: BrowserWindow;
 
-let injectedWindow: Window | undefined;
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -51,6 +48,12 @@ setupTitlebar();
 configStorage.init();
 
 function openSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+
   const point = screen.getCursorScreenPoint();
   const { bounds } = screen.getDisplayNearestPoint(point);
 
@@ -59,7 +62,10 @@ function openSettings() {
     x: bounds.x,
     y: bounds.y,
     icon: path.join(__dirname, "..", "assets", "logo.png"),
-    modal: true,
+    // macOS displays modal windows as sheets, which have no title bar and no
+    // window controls, so the dialog is only modal on Windows and Linux. As a
+    // child window it still stays on top of the main window.
+    modal: !isMac,
     width: 500,
     height: 290,
     title: "Settings",
@@ -81,161 +87,6 @@ function openSettings() {
   settingsWindow.loadFile(path.join(__dirname, "..", "html", "settings.html"));
   if (isDev) {
     settingsWindow.webContents.openDevTools({ mode: "detach" });
-  }
-}
-
-async function injectOverlay() {
-  const osuWindow = windowManager
-    .getWindows()
-    .find((window) => window.getTitle().startsWith("osu!"));
-  if (osuWindow) {
-    if (injectedWindow) return;
-    injectedWindow = osuWindow;
-    const pid = osuWindow.processId;
-    const overlay = await Overlay.attach(
-      defaultDllDir().replace("app.asar", "app.asar.unpacked"),
-      pid,
-    );
-    const [id, width, height, luid] = await new Promise<
-      [number, number, number, GpuLuid]
-    >((resolve) =>
-      overlay.event.once("added", (id, width, height, luid) =>
-        resolve([id, width, height, luid]),
-      ),
-    );
-    const point = screen.getCursorScreenPoint();
-    const { displayFrequency } = screen.getDisplayNearestPoint(point);
-    const window: OverlayWindow = { id, overlay };
-    await overlay.setPosition(id, length(0), length(0));
-    await overlay.setAnchor(id, length(0), length(0));
-    await overlay.setMargin(id, length(0), length(0), length(0), length(0));
-
-    let surface: ElectronOverlaySurface | null = null;
-    await overlay.listenInput(id, false, true);
-
-    const overlayWindow = new BrowserWindow({
-      webPreferences: {
-        offscreen: {
-          useSharedTexture: true,
-          sharedTexturePixelFormat: "argb",
-        },
-        transparent: true,
-        backgroundThrottling: false,
-        preload: path.join(__dirname, "preload_overlay.js"),
-        nodeIntegration: true,
-      },
-      show: false,
-    });
-    overlayWindow.setSize(width, height, false);
-    overlayWindow.webContents.frameRate = displayFrequency;
-
-    let overlayInput: ElectronOverlayInput | null = null;
-
-    let shiftState: InputState = "Released";
-    let ctrlState: InputState = "Released";
-    let altState: InputState = "Released";
-    let metaState: InputState = "Released";
-
-    let block = false;
-
-    overlay.event.on("keyboard_input", (_, input) => {
-      const parts = overlayKeybind.split("+").map((p) => p.toUpperCase());
-      const mainKey = parts[parts.length - 1];
-      const mainKeyCode = Number(keyNameToHex(mainKey));
-
-      const needsCtrl = parts.includes("CTRL");
-      const needsShift = parts.includes("SHIFT");
-      const needsAlt = parts.includes("ALT");
-      const needsMeta = parts.includes("META");
-
-      if (input.kind === "Key") {
-        const key = input.key;
-        if (key.code === 0x10 || key.code === 0xa0 || key.code === 0xa1) {
-          shiftState = input.state;
-        } else if (
-          key.code === 0x11 ||
-          key.code === 0xa2 ||
-          key.code === 0xa3
-        ) {
-          ctrlState = input.state;
-        } else if (
-          key.code === 0x12 ||
-          key.code === 0xa4 ||
-          key.code === 0xa5
-        ) {
-          altState = input.state;
-        } else if (
-          key.code === 0x5b ||
-          key.code === 0x5c ||
-          key.code === 0xf1
-        ) {
-          metaState = input.state;
-        }
-      }
-
-      const modifiersMatch =
-        (ctrlState === "Pressed") === needsCtrl &&
-        (shiftState === "Pressed") === needsShift &&
-        (altState === "Pressed") === needsAlt &&
-        (metaState === "Pressed") === needsMeta;
-
-      if (
-        (input.kind === "Key" &&
-          input.state === "Released" &&
-          input.key.code === mainKeyCode &&
-          modifiersMatch) ||
-        (block &&
-          input.kind === "Key" &&
-          input.state === "Released" &&
-          input.key.code === 0x1b)
-      ) {
-        block = !block;
-
-        if (block) {
-          overlayInput = ElectronOverlayInput.connect(
-            window,
-            overlayWindow.webContents,
-          );
-          surface = ElectronOverlaySurface.connect(
-            window,
-            luid,
-            overlayWindow.webContents,
-          );
-          overlayWindow.webContents.startPainting();
-          overlayWindow.webContents.invalidate();
-          overlayWindow.focusOnWebView();
-          if (isDev) overlayWindow.webContents.openDevTools({ mode: "detach" });
-        }
-        void overlay.blockInput(id, block);
-
-        return;
-      }
-    });
-
-    overlay.event.on("input_blocking_ended", () => {
-      block = false;
-      overlayWindow.webContents.stopPainting();
-      overlayWindow.blurWebView();
-      void surface?.disconnect().then(() => {
-        surface = null;
-      });
-      void overlayInput?.disconnect().then(() => {
-        overlayInput = null;
-      });
-    });
-
-    overlay.event.on("resized", (windowId, width, height) => {
-      if (windowId !== id) {
-        return;
-      }
-      overlayWindow.setSize(width, height);
-    });
-
-    overlayWindow.webContents.stopPainting();
-    overlayWindow.webContents.setUserAgent("osu.direct-overlay " + version);
-    await overlayWindow.loadURL("https://osu.direct/browse");
-  } else {
-    injectedWindow = undefined;
   }
 }
 
@@ -306,7 +157,7 @@ function createWindow() {
   const menu = Menu.buildFromTemplate([]);
   Menu.setApplicationMenu(menu);
 
-  mainWindow.loadURL("https://osu.direct/browse");
+  mainWindow.loadURL("https://new.osu.direct/browse");
 
   if (isDev) {
     mainWindow.webContents.openDevTools({ mode: "detach" });
@@ -317,50 +168,68 @@ function registerIPCHandles() {
   ipcMain.handle(
     "download",
     async (_e, data: { filename: string; data: ArrayBuffer }) => {
-      const tempFolder = path.join(os.tmpdir());
-      const osuExecuteable = (await processes()).list.find(
-        (process) => process.name == "osu!.exe",
-      );
-      let saveFolder = tempFolder;
-      if (!osuExecuteable) {
-        const folder: string = (configStorage.get("songs_dir") ?? { val: "" })
-          .val as string;
-        if (!folder || folder == "") {
-          openSettings();
-          return {
-            message: "Please set your osu! songs directory!",
-            failed: true,
-          };
-        } else {
-          saveFolder = folder;
+      const songsDir = (): string =>
+        (configStorage.get("songs_dir") ?? { val: "" }).val as string;
+
+      const askForSongsDir = (keptAt?: string) => {
+        openSettings();
+        return {
+          message:
+            "Please set your osu! songs directory!" +
+            (keptAt ? ` The beatmap is kept at ${keptAt}.` : ""),
+          failed: true,
+        };
+      };
+
+      const mapName = data.filename
+        .substring(0, data.filename.length - 4)
+        .split(" ")
+        .splice(1)
+        .join(" ");
+
+      const bytes = new Uint8Array(data.data);
+
+      if (await canImportDirectly()) {
+        const tempFile = path.join(os.tmpdir(), data.filename);
+        await fs.promises.writeFile(tempFile, bytes);
+
+        if (await importBeatmap(tempFile)) {
+          return { message: "Successfully imported into osu!", failed: false };
         }
-      }
-      const file = path.join(saveFolder, data.filename);
-      await fs.promises.writeFile(file, new Uint8Array(data.data));
-      if (osuExecuteable) {
-        const folder = path.dirname(osuExecuteable.path);
-        const imported = await runFile(folder, osuExecuteable.path, [file]);
+
+        // The client did not take the file (e.g. a failing osu-wine handler),
+        // so keep the beatmap instead of leaving it in the temp folder.
+        const folder = songsDir();
+        if (!folder || folder == "") return askForSongsDir(tempFile);
+
+        await fs.promises.copyFile(tempFile, path.join(folder, data.filename));
+        await fs.promises.unlink(tempFile).catch(() => {});
         return {
-          message: imported
-            ? "Successfully imported into osu!"
-            : "Failed to import into osu!",
-          failed: false,
-        };
-      } else {
-        const mapName = data.filename
-          .substring(0, data.filename.length - 4)
-          .split(" ")
-          .splice(1)
-          .join(" ");
-        return {
-          message: `Saved ${mapName}.`,
+          message:
+            `Could not import ${mapName} into osu!, saved it to ${folder}.` +
+            savedBeatmapHint,
           failed: false,
         };
       }
+
+      const folder = songsDir();
+      if (!folder || folder == "") return askForSongsDir();
+
+      await fs.promises.writeFile(path.join(folder, data.filename), bytes);
+      return {
+        message: `Saved ${mapName} to ${folder}.${savedBeatmapHint}`,
+        failed: false,
+      };
     },
   );
 
   ipcMain.handle("update-client", async () => {
+    if (!isWindows) {
+      return {
+        message: "Automatic updates are only supported in the Windows build.",
+        failed: true,
+      };
+    }
     const tempFolder = os.tmpdir();
     const osuDirectUpdateFile = path.join(
       tempFolder,
@@ -466,9 +335,10 @@ if (!gotTheLock) {
     const overlayKey = configStorage.get("overlay_keybind");
     if (overlayKey) overlayKeybind = overlayKey.val as string;
 
-    setInterval(() => {
-      injectOverlay();
-    }, 1000);
+    if (supportsOverlay) {
+      const { startOverlayWatcher } = await import("./overlay.js");
+      startOverlayWatcher({ isDev, getKeybind: () => overlayKeybind });
+    }
   });
 
   app.on("window-all-closed", async () => {

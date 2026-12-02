@@ -1,24 +1,35 @@
 import { ipcRenderer } from "electron";
 import { Setting } from "./types.js";
 import { keyNameToHex } from "./keyUtil.js";
+import { supportsAppMute, supportsOverlay } from "./platform.js";
 
 window.addEventListener("load", async () => {
+  if (!supportsOverlay) document.getElementById("overlay-section")?.remove();
+  if (!supportsAppMute) document.getElementById("mute-preview-row")?.remove();
+
   const songsDirInputField = document.getElementById(
     "download-folder",
   ) as HTMLInputElement;
 
   const mutePreviewCheckbox = document.getElementById(
     "mute-preview",
-  ) as HTMLInputElement;
+  ) as HTMLInputElement | null;
 
   const settings: Setting[] = await ipcRenderer.invoke("get-settings");
 
   const songsDir = settings.find((setting) => setting.key === "songs_dir");
   songsDirInputField.value = (songsDir?.val as string) ?? "";
 
-  const mutePreview = settings.find((setting) => setting.key === "mute_osu");
-  mutePreviewCheckbox.checked =
-    ((mutePreview?.val as string) ?? "true") === "true";
+  if (mutePreviewCheckbox) {
+    const mutePreview = settings.find((setting) => setting.key === "mute_osu");
+    mutePreviewCheckbox.checked =
+      ((mutePreview?.val as string) ?? "true") === "true";
+
+    mutePreviewCheckbox.onchange = async function () {
+      console.log("mute", mutePreviewCheckbox.checked);
+      ipcRenderer.send("set-osu-mute", `${mutePreviewCheckbox.checked}`);
+    };
+  }
 
   const browseButton = document.getElementById("browse-download-folder");
 
@@ -31,10 +42,7 @@ window.addEventListener("load", async () => {
       }
     };
 
-  mutePreviewCheckbox.onchange = async function () {
-    console.log("mute", mutePreviewCheckbox.checked);
-    ipcRenderer.send("set-osu-mute", `${mutePreviewCheckbox.checked}`);
-  };
+  if (!supportsOverlay) return;
 
   const keybind: string = await ipcRenderer.invoke("get-keybind");
   const recordButton = document.getElementById(

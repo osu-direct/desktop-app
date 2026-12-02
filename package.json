@@ -21,6 +21,12 @@
         "nsis"
       ]
     },
+    "mac": {
+      "icon": "./assets/logo.png",
+      "target": [
+        "dmg"
+      ]
+    },
     "nsis": {
       "runAfterFinish": true,
       "oneClick": true,
@@ -46,9 +52,6 @@
       "!tsconfig.json",
       "!resources/*",
       "!resources/**/*"
-    ],
-    "extraFiles": [
-      "resources/SetVol.exe"
     ]
   },
   "scripts": {
@@ -79,15 +82,26 @@
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
   },
-  "dependencies": {
+  "optionalDependencies": {
     "@asdf-overlay/core": "^1.2.0",
-    "@asdf-overlay/electron": "^1.2.0",
+    "@asdf-overlay/electron": "^1.2.0"
+  },
+  "dependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/ws": "^8.18.1",
-    "better-sqlite3": "^12.6.2",
+    "better-sqlite3": "^13.2.0",
     "custom-electron-titlebar": "^4.2.8",
     "node-window-manager": "^2.2.4",
     "systeminformation": "^5.30.7",
     "ws": "^8.19.0"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "electron@40.2.1": true,
+    "electron-winstaller@5.4.0": true,
+    "esbuild@0.27.3": true,
+    "extract-file-icon@0.3.2": true,
+    "fsevents@2.3.3": true,
+    "node-window-manager@2.2.4": true
   }
 }
